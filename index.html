@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HELLSTATION: Outbreak</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#050608;color:#eee;font-family:Arial,sans-serif}
+#game{display:block;width:100vw;height:100vh;image-rendering:pixelated;cursor:crosshair}
+#hud{position:fixed;inset:0;pointer-events:none;text-shadow:2px 2px #000}
+#top{position:absolute;top:14px;left:16px;font-weight:bold;letter-spacing:2px;color:#e7ded0}
+#stats{position:absolute;bottom:18px;left:18px;display:flex;gap:18px;font-weight:bold;font-size:18px}
+#help{position:absolute;right:16px;bottom:18px;text-align:right;color:#ddd;font-size:12px;line-height:1.6}
+#overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.82);text-align:center}
+.panel{max-width:560px;padding:32px;border:1px solid #873d31;background:linear-gradient(#191716,#090909);box-shadow:0 0 50px #7d211b66}
+h1{margin:0 0 8px;color:#d94a32;letter-spacing:5px;font-size:clamp(30px,7vw,56px)}
+button{margin-top:18px;padding:13px 25px;background:#a52b20;color:white;border:0;font-weight:bold;letter-spacing:2px;cursor:pointer}
+button:hover{background:#d1432e}
+.small{color:#aaa;font-size:13px;line-height:1.6}
+#crosshair{position:fixed;left:50%;top:50%;width:14px;height:14px;transform:translate(-50%,-50%);pointer-events:none}
+#crosshair:before,#crosshair:after{content:"";position:absolute;background:#eee;box-shadow:0 0 3px #000}
+#crosshair:before{width:14px;height:2px;top:6px}#crosshair:after{height:14px;width:2px;left:6px}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+ <div id="top">HELLSTATION <span style="color:#a43b2d">/</span> OUTBREAK</div>
+ <div id="stats"><span id="health">♥ 100</span><span id="ammo">AMMO 24</span><span id="kills">KILLS 0</span></div>
+ <div id="help">WASD MOVE · MOUSE LOOK<br>CLICK FIRE · SHIFT RUN · R RESTART</div>
+</div>
+<div id="crosshair"></div>
+<div id="overlay"><div class="panel">
+<h1>HELLSTATION</h1><div style="letter-spacing:4px;color:#d9b6a4">OUTBREAK PROTOCOL</div>
+<p>Something got loose beneath the surface of Mars.<br>Find the exit. Don't let them reach you.</p>
+<p class="small">WASD to move · Mouse to aim · Click to fire · Shift to run<br>Click the screen to capture your mouse.</p>
+<button id="start">ENTER THE FACILITY</button>
+<p class="small">An original browser FPS demo. No Doom assets or game files included.</p>
+</div></div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const overlay=document.getElementById('overlay'), start=document.getElementById('start');
+let W,H,zbuf=[],keys={},running=false,won=false,dead=false;
+const map=[
+"1111111111111111",
+"1000000000000001",
+"1020000100003001",
+"1000000100000001",
+"1000110000110001",
+"1000100000010001",
+"1000000000000001",
+"1003000110002001",
+"1000000100000001",
+"1000000000000001",
+"1111111111111111"
+];
+const world=map.map(r=>r.split('').map(Number));
+const player={x:2.5,y:2.5,a:0.15,hp:100,ammo:24};
+let enemies=[],kills=0,flash=0,shotCooldown=0,damageFlash=0;
+const spawn=()=>{enemies=[{x:12.5,y:2.5,hp:2},{x:7.5,y:7.5,hp:2},{x:13.5,y:8.5,hp:2},{x:4.5,y:5.5,hp:2}];kills=0;player.x=2.5;player.y=2.5;player.a=.15;player.hp=100;player.ammo=24;dead=false;won=false;updateHud()};
+function resize(){W=canvas.width=Math.floor(innerWidth*.75);H=canvas.height=Math.floor(innerHeight*.75);canvas.style.width=innerWidth+'px';canvas.style.height=innerHeight+'px'}
+addEventListener('resize',resize);resize();
+const wall=(x,y)=>{let mx=Math.floor(x),my=Math.floor(y);return !world[my]||world[my][mx]===undefined||world[my][mx]!==0};
+function updateHud(){document.getElementById('health').textContent='♥ '+player.hp;document.getElementById('ammo').textContent='AMMO '+player.ammo;document.getElementById('kills').textContent='KILLS '+kills}
+function cast(a){let d=0,step=.025;while(d<20){d+=step;let x=player.x+Math.cos(a)*d,y=player.y+Math.sin(a)*d;if(wall(x,y))return {d,x,y};}return {d:20,x:0,y:0}}
+function render(){
+ if(!W||!H)return;
+ const sky=ctx.createLinearGradient(0,0,0,H/2);sky.addColorStop(0,'#111820');sky.addColorStop(1,'#34302b');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H/2);
+ const floor=ctx.createLinearGradient(0,H/2,0,H);floor.addColorStop(0,'#292522');floor.addColorStop(1,'#08090b');ctx.fillStyle=floor;ctx.fillRect(0,H/2,W,H/2);
+ const fov=Math.PI/2.8, rays=Math.ceil(W/2);
+ zbuf=new Array(rays);
+ for(let i=0;i<rays;i++){
+  const a=player.a-fov/2+(i/rays)*fov, hit=cast(a), dist=hit.d*Math.cos(a-player.a);zbuf[i]=dist;
+  const height=Math.min(H,H/(dist*.78)), y=(H-height)/2;
+  const side=(Math.abs(hit.x-Math.round(hit.x))<.035), shade=Math.max(35,190-dist*13-(side?30:0));
+  const cell=world[Math.floor(hit.y)]?.[Math.floor(hit.x)]||1;
+  ctx.fillStyle=cell===2?`rgb(${shade},${shade*.45},${shade*.25})`:cell===3?`rgb(${shade*.35},${shade*.4},${shade*.48})`:`rgb(${shade*.78},${shade*.78},${shade*.72})`;
+  ctx.fillRect(i*2,y,2,height);
+  ctx.fillStyle='rgba(0,0,0,.18)';ctx.fillRect(i*2,y+height*.7,2,height*.3);
+ }
+ // Enemies, back to front
+ const visible=enemies.filter(e=>e.hp>0).map(e=>{let dx=e.x-player.x,dy=e.y-player.y;let dist=Math.hypot(dx,dy),ang=Math.atan2(dy,dx)-player.a;while(ang>Math.PI)ang-=Math.PI*2;while(ang< -Math.PI)ang+=Math.PI*2;return {e,dist,ang}}).sort((a,b)=>b.dist-a.dist);
+ for(const o of visible){if(Math.abs(o.ang)>fov/2+.2)continue;let sx=(.5+o.ang/fov)*W, size=Math.min(H,H/(o.dist*.8));let col=Math.floor(sx/2);if(zbuf[col]&&zbuf[col]<o.dist)continue;
+  let sy=H/2-size*.42;ctx.fillStyle='#281313';ctx.beginPath();ctx.ellipse(sx,sy+size*.48,size*.22,size*.34,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#8e3328';ctx.fillRect(sx-size*.18,sy+size*.28,size*.36,size*.42);
+  ctx.fillStyle='#b85a42';ctx.beginPath();ctx.arc(sx,sy+size*.22,size*.17,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#ffcc73';ctx.fillRect(sx-size*.1,sy+size*.19,size*.055,size*.035);ctx.fillRect(sx+size*.045,sy+size*.19,size*.055,size*.035);
+  ctx.fillStyle='#111';ctx.fillRect(sx-size*.16,sy+size*.7,size*.11,size*.22);ctx.fillRect(sx+size*.05,sy+size*.7,size*.11,size*.22);
+ }
+ // weapon
+ ctx.fillStyle='#17191c';ctx.fillRect(W*.43,H*.78,W*.14,H*.22);ctx.fillStyle='#555b60';ctx.fillRect(W*.465,H*.72,W*.07,H*.19);ctx.fillStyle='#222';ctx.fillRect(W*.48,H*.68,W*.04,H*.1);
+ if(flash>0){ctx.fillStyle='rgba(255,190,80,.8)';ctx.beginPath();ctx.arc(W/2,H*.68,25+Math.random()*18,0,Math.PI*2);ctx.fill();flash--}
+ if(damageFlash>0){ctx.fillStyle=`rgba(170,0,0,${damageFlash/20*.28})`;ctx.fillRect(0,0,W,H);damageFlash--}
+}
+function shoot(){if(!running||dead||won||shotCooldown>0)return;if(player.ammo<=0){shotCooldown=8;return}player.ammo--;shotCooldown=12;flash=4;
+ let target=null,best=.18;
+ for(const e of enemies){if(e.hp<=0)continue;let a=Math.atan2(e.y-player.y,e.x-player.x)-player.a;while(a>Math.PI)a-=Math.PI*2;while(a< -Math.PI)a+=Math.PI*2;let d=Math.hypot(e.x-player.x,e.y-player.y);if(Math.abs(a)<best&&d<cast(player.a+a).d+.2){best=Math.abs(a);target=e}}
+ if(target){target.hp--;if(target.hp<=0){kills++;if(kills===enemies.length){won=true;showEnd('FACILITY SECURED','All hostiles eliminated. The surface elevator is unlocked.')}}}
+ updateHud()}
+function move(dt){if(!running||dead||won)return;let speed=(keys.Shift?3.2:2.1)*dt,turn=1.9*dt;let dx=0,dy=0;if(keys.w||keys.ArrowUp){dx+=Math.cos(player.a)*speed;dy+=Math.sin(player.a)*speed}if(keys.s||keys.ArrowDown){dx-=Math.cos(player.a)*speed;dy-=Math.sin(player.a)*speed}if(keys.a){dx+=Math.cos(player.a-Math.PI/2)*speed;dy+=Math.sin(player.a-Math.PI/2)*speed}if(keys.d){dx+=Math.cos(player.a+Math.PI/2)*speed;dy+=Math.sin(player.a+Math.PI/2)*speed}
+ if(!wall(player.x+dx,player.y))player.x+=dx;if(!wall(player.x,player.y+dy))player.y+=dy;
+ if(keys.ArrowLeft)player.a-=turn;if(keys.ArrowRight)player.a+=turn;
+ for(const e of enemies){if(e.hp<=0)continue;let d=Math.hypot(player.x-e.x,player.y-e.y);if(d<7){let a=Math.atan2(player.y-e.y,player.x-e.x),v=.42*dt;if(!wall(e.x+Math.cos(a)*v,e.y))e.x+=Math.cos(a)*v;if(!wall(e.x,e.y+Math.sin(a)*v))e.y+=Math.sin(a)*v;if(d<.65&&Math.random()<.018){player.hp=Math.max(0,player.hp-5);damageFlash=20;updateHud();if(!player.hp){dead=true;showEnd('YOU WERE OVERRUN','The station has fallen. Try another run.')}}}}
+ if(kills===enemies.length&&!won){won=true;showEnd('FACILITY SECURED','All hostiles eliminated.')}
+}
+let last=0;function loop(t){let dt=Math.min((t-last)/1000||0,.05);last=t;move(dt);if(shotCooldown>0)shotCooldown--;render();requestAnimationFrame(loop)}requestAnimationFrame(loop);
+function showEnd(title,msg){running=false;document.exitPointerLock?.();overlay.style.display='flex';overlay.querySelector('h1').textContent=title;overlay.querySelector('.panel p').textContent=msg;start.textContent='PLAY AGAIN'}
+start.onclick=()=>{spawn();overlay.style.display='none';running=true;canvas.requestPointerLock?.()};
+document.addEventListener('keydown',e=>{keys[e.key]=true;if(e.key.toLowerCase()==='r'){spawn();running=true;overlay.style.display='none'}});
+document.addEventListener('keyup',e=>keys[e.key]=false);
+canvas.addEventListener('click',()=>{if(running){canvas.requestPointerLock?.();shoot()}});
+document.addEventListener('mousemove',e=>{if(document.pointerLockElement===canvas&&running)player.a+=e.movementX*.0025});
+document.addEventListener('mousedown',e=>{if(e.button===0)shoot()});
+spawn();
+})();
+</script>
+</body></html>
